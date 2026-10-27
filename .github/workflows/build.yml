@@ -13,7 +13,7 @@ permissions:
 
 env:
   # Keep in sync with build/package.bat's default. Only used for non-tag builds.
-  DEFAULT_VERSION: 0.3.0
+  DEFAULT_VERSION: 0.4.0
 
 jobs:
   build:

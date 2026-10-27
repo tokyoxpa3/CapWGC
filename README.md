@@ -7,7 +7,7 @@ Media Foundation and a hand-written MP4 muxer. No FFmpeg, no installer, no runti
 
 ![Picking a capture source](screenshots/picker.png)
 
-> **Status:** 0.3.0 — recording, audio, GUI, screenshot, OCR, start-at-sign-in and
+> **Status:** 0.4.0 — recording, audio, GUI, screenshot, OCR, start-at-sign-in and
 > 17 interface languages all work end to end. The GUI is intentionally minimal:
 > tray + hotkeys + region picker. No timeline, no editor.
 
@@ -183,7 +183,7 @@ lines and are driven by the Python scripts used during development (not part of 
 ### Package
 
 ```bat
-build\package.bat 0.3.0    :: dist\CapWGC-0.3.0.zip
+build\package.bat 0.4.0    :: dist\CapWGC-0.4.0.zip
 ```
 
 The zip is the whole product: `CapWGC.exe`, `onnxruntime.dll`, `models\`, `locale\`.
@@ -248,5 +248,5 @@ CapWGC 是一個 Windows 錄屏與截圖工具：WGC 抓畫面、Media Foundatio
 介面長相：上方 [Screenshots](#screenshots) 那四張就是實際畫面（選擇來源、設定、
 截圖工具列、錄影浮動列），不是合成圖。
 
-建置：`build\build.bat`，產物在 `out\`；打包：`build\package.bat 0.3.0`。
+建置：`build\build.bat`，產物在 `out\`；打包：`build\package.bat 0.4.0`。
 介面文字在 `locale\<語言>.json`，key 就是程式裡的繁體中文原文，查不到就顯示原文。
