@@ -151,6 +151,12 @@ void ControlBar::SetMicMuted(bool muted) {
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void ControlBar::Raise() {
+    if (!hwnd_ || !visible_) return;
+    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 void ControlBar::Hide() {
     if (!hwnd_) return;
     visible_ = false;

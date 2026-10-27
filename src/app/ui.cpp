@@ -199,6 +199,77 @@ void DimPanel::Destroy() {
 }
 
 // ============================================================================
+// 定格底圖
+// ============================================================================
+
+LRESULT CALLBACK FrozenFrame::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    auto* self = reinterpret_cast<FrozenFrame*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    switch (m) {
+    case WM_ERASEBKGND:
+        // 底圖是不透明的整片點陣圖，先刷背景只會多一次閃。
+        return 1;
+    case WM_PAINT:
+        if (self) {
+            self->Paint(h);
+        } else {
+            PAINTSTRUCT ps{};
+            BeginPaint(h, &ps);
+            EndPaint(h, &ps);
+        }
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+bool FrozenFrame::Create(HDC src, const RECT& r, HWND below) {
+    if (!src) return false;
+    w_ = r.right - r.left;
+    h_ = r.bottom - r.top;
+    if (w_ <= 0 || h_ <= 0) return false;
+    src_ = src;
+
+    RegisterOnce(L"CapWGCFrozen", WndProc, nullptr);
+    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                            L"CapWGCFrozen", L"", WS_POPUP, r.left, r.top, w_, h_,
+                            nullptr, nullptr, GetModuleHandleW(nullptr), this);
+    if (!hwnd_) return false;
+    SetWindowLongPtrW(hwnd_, GWLP_USERDATA, (LONG_PTR)this);
+
+    // 插在 below（Overlay 的 owner）**正下方**，不是 HWND_TOPMOST。
+    // 這張圖蓋住整個螢幕，排到 owner 前面就會把滑鼠事件全部接走 ——
+    // 症狀是「遮罩開起來了但完全不能框選」。排到它下面則是：owner 吃事件
+    // （alpha 只有 1，肉眼看不到），圖墊在底下透出來，四塊遮罩再壓在上面。
+    HWND anchor = (below && IsWindow(below)) ? below : HWND_TOPMOST;
+    SetWindowPos(hwnd_, anchor, r.left, r.top, w_, h_,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    return true;
+}
+
+void FrozenFrame::Destroy() {
+    if (hwnd_) {
+        HWND h = hwnd_;
+        hwnd_ = nullptr;
+        DestroyWindow(h);
+    }
+    // src_ 是借來的，只斷開，不釋放。
+    src_ = nullptr;
+    w_ = h_ = 0;
+}
+
+void FrozenFrame::Paint(HWND h) {
+    PAINTSTRUCT ps{};
+    HDC dc = BeginPaint(h, &ps);
+    if (src_ && w_ > 0 && h_ > 0) {
+        // 整張重貼，交給 BeginPaint 的裁切區域去篩 —— 遮罩移動時只會重畫
+        // 露出來的那幾條，不會每次都搬 33MB。
+        BitBlt(dc, 0, 0, w_, h_, src_, 0, 0, SRCCOPY);
+    }
+    EndPaint(h, &ps);
+}
+
+// ============================================================================
 // 中空外框
 // ============================================================================
 
@@ -1097,6 +1168,16 @@ void Toast::SetBottomInset(int dip) {
     if (bottomInset_ == dip) return;
     bottomInset_ = dip;
     if (visible_) Relayout();
+}
+
+void Toast::SetCaptureExcluded(bool on) {
+    if (!hwnd_) return;
+    if (on) {
+        // 走同一個入口，才會尊重 g_captureExclusion（QA 的 --allow-capture）
+        ExcludeFromCapture(hwnd_);
+    } else {
+        SetWindowDisplayAffinity(hwnd_, WDA_NONE);
+    }
 }
 
 void Toast::Show(const std::wstring& title, const std::wstring& body, Kind kind,

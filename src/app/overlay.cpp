@@ -29,15 +29,20 @@ bool Overlay::Begin(DoneFn fn) {
     if (owner_) return false;
     snip_ = false;
     snipDone_ = nullptr;
+    frozenSrc_ = nullptr;          // 錄影的區域框選要看活的桌面
+    excludeCapture_ = false;
     done_ = std::move(fn);
     return BeginCommon();
 }
 
-bool Overlay::BeginSnip(ui::Toolbar::Action defaultAction, SnipDoneFn fn) {
+bool Overlay::BeginSnip(ui::Toolbar::Action defaultAction, SnipDoneFn fn,
+                        const ScreenBitmap* frozen, bool excludeFromCapture) {
     if (owner_) return false;
     snip_ = true;
     done_ = nullptr;
     snipDone_ = std::move(fn);
+    frozenSrc_ = frozen;
+    excludeCapture_ = excludeFromCapture;
     defaultAction_ = (defaultAction == ui::Toolbar::Action::Ocr)
                          ? ui::Toolbar::Action::Ocr
                          : ui::Toolbar::Action::Snip;
@@ -75,7 +80,28 @@ bool Overlay::BeginCommon() {
     SetLayeredWindowAttributes(owner_, 0, 1, LWA_ALPHA);
     SetWindowLongPtrW(owner_, GWLP_USERDATA, (LONG_PTR)this);
 
+    // 定格底圖：**必須**建在 owner 之後、插到它正下方（見 FrozenFrame::Create）。
+    // 順序錯了就是「遮罩看得到、卻完全拖不動」—— 一張蓋住整個螢幕又不吃
+    // WS_EX_TRANSPARENT 的視窗排在 owner 前面，滑鼠事件全被它接走。
+    if (snip_ && frozenSrc_ && frozenSrc_->valid()) {
+        frozen_.Create(frozenSrc_->dc(), frozenSrc_->screenRect(), owner_);
+    }
+
     OnCreate();
+
+    // 錄影中開的截圖：把自己整套視窗從螢幕擷取裡拿掉。
+    // 錄影照跑（使用者要求「錄影不用暫停」），但成品不能因為按了 PrtScn
+    // 就變成「定格畫面 + 變暗遮罩」。注意這也連帶讓 GDI 截圖看不到它們，
+    // 所以截圖本身一定要在這之前抓完（main.cpp 的 BeginSnip 就是那個順序）。
+    if (excludeCapture_) {
+        ui::ApplyCaptureExclusion(owner_);
+        ui::ApplyCaptureExclusion(frozen_.hwnd());
+        for (auto& d : dim_) ui::ApplyCaptureExclusion(d.hwnd());
+        ui::ApplyCaptureExclusion(border_.hwnd());
+        ui::ApplyCaptureExclusion(label_.hwnd());
+        ui::ApplyCaptureExclusion(toolbar_.hwnd());
+    }
+
     ShowWindow(owner_, SW_SHOW);
     SetForegroundWindow(owner_);
     SetFocus(owner_);
@@ -131,6 +157,7 @@ void Overlay::DestroyWindows() {
     ReleaseCapture();
     if (toolbarReady_) { toolbar_.Hide(); toolbar_.Destroy(); toolbarReady_ = false; }
     for (auto& d : dim_) d.Destroy();
+    frozen_.Destroy();
     border_.Destroy();
     if (labelReady_) { label_.Destroy(); labelReady_ = false; }
     if (owner_) {
@@ -142,6 +169,8 @@ void Overlay::DestroyWindows() {
     hasSel_ = false;
     hoverWin_ = nullptr;
     snip_ = false;
+    frozenSrc_ = nullptr;
+    excludeCapture_ = false;
 }
 
 void Overlay::SetOcrAvailable(bool available) {

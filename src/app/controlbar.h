@@ -51,6 +51,10 @@ public:
     // savedOffset 非空 = 上次拖到的位置（相對右下角），空 = 用預設位置。
     void Show(const RECT& captureRect, bool micAvailable, const POINT* savedOffset);
     void SetMicMuted(bool muted);
+    // 抬到最上層（不改位置、不重排版面）。錄影中開截圖遮罩時用：遮罩與定格
+    // 底圖都是 topmost，而且底圖比這顆晚建立 —— 不抬一次就會被壓在下面，
+    // 使用者會以為「錄影停了」（那是錄影中唯一還看得見的指示）。
+    void Raise();
     void Hide();
     void Destroy();
 

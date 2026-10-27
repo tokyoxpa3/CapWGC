@@ -6,7 +6,10 @@
 //   overlay.Begin([](bool ok, const RECT& rect, HWND win) { ... });
 //
 // 用法（截圖 / OCR）：
-//   overlay.BeginSnip(預設動作, [](SnipOutcome) { ... });
+//   overlay.BeginSnip(預設動作, [](SnipOutcome) { ... }, &剛才截好的那張圖);
+//
+// 截圖模式的遮罩底下是**那張圖**（FrozenFrame），不是活的桌面：按鍵那一刻
+// 畫面就定住了，選取期間影片在播也不會動，框到哪裡就截到哪裡。
 //
 // 兩種選法（跟 Snipaste 一樣，不需要額外的模式切換）：
 //   按住拖曳 → 選一個矩形
@@ -34,6 +37,7 @@
 #define NOMINMAX
 #endif
 
+#include "snip.h"
 #include "ui.h"
 
 #include <windows.h>
@@ -60,7 +64,20 @@ public:
 
     bool Begin(DoneFn fn);
     // 截圖 / OCR 模式。defaultAction 決定工具列一開始選中哪一邊。
-    bool BeginSnip(ui::Toolbar::Action defaultAction, SnipDoneFn fn);
+    //
+    // frozen：遮罩底下要鋪的「定格畫面」（呼叫端在開遮罩**之前**截好的那張）。
+    //   非空 = 遮罩底下不是活的桌面，而是那張圖 —— 選取期間影片在播也不會
+    //   動，框到哪裡就截到哪裡。空 = 舊行為（直接透出活的桌面），只有錄影
+    //   模式的區域框選會用到（那時要選的是「等一下要錄哪裡」，當然要看活的）。
+    //   生命週期由呼叫端負責，必須活得比這次 BeginSnip 久。
+    //
+    // excludeFromCapture：把這一整套視窗（owner / 底圖 / 遮罩 / 外框 / 標籤 /
+    //   工具列）標成「不進螢幕擷取」。錄影中開的截圖一定要開這個，否則
+    //   遮罩會錄進成品 —— 錄影照跑，但畫面不能因為使用者按了 PrtScn 就變成
+    //   一張定格的暗圖。閒置時開的截圖不需要（沒有東西在錄）。
+    bool BeginSnip(ui::Toolbar::Action defaultAction, SnipDoneFn fn,
+                   const ScreenBitmap* frozen = nullptr,
+                   bool excludeFromCapture = false);
     bool active() const { return owner_ != nullptr; }
     bool snipMode() const { return snip_; }
     // OCR 引擎不可用時把那個分段畫成灰的（不讓使用者點進一條註定失敗的路）。
@@ -88,6 +105,9 @@ private:
     bool snip_ = false;
     HWND owner_ = nullptr;
     ui::DimPanel dim_[4];
+    ui::FrozenFrame frozen_;      // 截圖模式的定格底圖（沒有給圖時不建立）
+    const ScreenBitmap* frozenSrc_ = nullptr;
+    bool excludeCapture_ = false;
     ui::BorderWindow border_;
     ui::TextBadge label_;
     bool labelReady_ = false;

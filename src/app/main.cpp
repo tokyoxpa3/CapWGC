@@ -671,6 +671,9 @@ void BeginRecording(App& a, const capwgc::RecorderConfig& cfg, const RECT& captu
     a.captureRect = captureRect;
     POINT off{a.settings.barDx, a.settings.barDy};
     a.bar.Show(captureRect, a.rec->hasMic(), a.settings.hasBarPos ? &off : nullptr);
+    // 錄影期間的提示不進成品。錄到一半按 PrtScn 的「已截圖」就是最典型的
+    // 例子：那則提示是給使用者看的，不該留在影片右下角。
+    a.toast.SetCaptureExcluded(true);
     // 錄影中漂浮控件就停在右下角，而提示也在右下角 —— 不讓開的話提示會直接
     // 蓋住「停止」那顆鈕，錄影當下最需要按的東西反而被擋住。
     // 控件高 36 DIP、離邊界 8 DIP，所以讓開 36 + 8 + 8 = 52。
@@ -886,7 +889,10 @@ void SendSnipToOcr(App& a, const app::ScreenBitmap& bmp) {
 
 // 使用者框選完成（或取消）之後進來。rect 是螢幕座標。
 void OnSnipDone(App& a, const app::Overlay::SnipOutcome& o) {
-    a.mode = Mode::Idle;
+    // 只有「閒置時開的截圖」才要把狀態改回 Idle。錄影中開的那一次從頭到尾
+    // 都是 Recording —— 這裡若無條件寫 Idle，錄影就會在收完截圖的瞬間
+    // 從狀態機上消失（計時停住、停止鈕失效），但 Recorder 其實還在跑。
+    if (a.mode == Mode::SnipSelect) a.mode = Mode::Idle;
     Log("snip done ok=%d action=%d rect=%ld,%ld,%ld,%ld", o.ok ? 1 : 0,
         (int)o.action, o.rect.left, o.rect.top, o.rect.right, o.rect.bottom);
     if (!o.ok) {
@@ -929,15 +935,25 @@ void OnSnipDone(App& a, const app::Overlay::SnipOutcome& o) {
 // 一支程式碼把「使用者這次選了什麼」寫回去，之後每次進來就再也不是
 // 「預設截圖」了（第一版就是這樣壞的）。把它變成一個**呼叫端明確傳入**
 // 的參數，預設值就不會隨使用歷史漂移。
+//
+// 錄影中也可以進來（mode 一直是 Recording，不改成 SnipSelect）：錄影**不會**
+// 因此暫停，托盤計時、漂浮控件的停止鈕都照常運作；只有遮罩底下的畫面被
+// 定住在按鍵那一刻。詳見 docs/09 §4.10.6。
 void BeginSnip(App& a, bool wantOcr) {
-    if (a.mode != Mode::Idle) return;
-    a.mode = Mode::SnipSelect;
+    const bool inRec = (a.mode == Mode::Recording);
+    if (a.mode != Mode::Idle && !inRec) return;
+    if (a.overlay.active()) return;   // 遮罩已經開著（錄影中連按兩次）
+    if (!inRec) a.mode = Mode::SnipSelect;
 
     // 先抓原圖（在遮罩出現之前）。見 App 裡 snipFull 的說明。
+    //
+    // 這一張同時是「遮罩底下要鋪的定格畫面」：抓完之後畫面就定住了，所以
+    // 使用者框到的東西跟他最後拿到的那張圖是同一個 —— 這正是「截圖」的
+    // 定義。錄影中也是一樣，只是那時多一道「我們自己的視窗不進擷取」。
     std::wstring err;
     if (!a.snipFull.CaptureVirtualScreen(&err)) {
         Log("snip capture FAILED: %s", U8(err).c_str());
-        a.mode = Mode::Idle;
+        if (!inRec) a.mode = Mode::Idle;
         TrayBalloon(a, app::i18n::T(L"截圖失敗"), err, NIIF_ERROR);
         return;
     }
@@ -948,18 +964,24 @@ void BeginSnip(App& a, bool wantOcr) {
         (wantOcr && a.ocrAvailable) ? ui::Toolbar::Action::Ocr
                                     : ui::Toolbar::Action::Snip;
 
-    const bool ok = a.overlay.BeginSnip(def, [&a](const app::Overlay::SnipOutcome& o) {
-        OnSnipDone(a, o);
-    });
-    Log("overlay.BeginSnip -> %d ocrReady=%d def=%d", ok ? 1 : 0,
-        a.ocrAvailable ? 1 : 0, (int)def);
+    const bool ok = a.overlay.BeginSnip(
+        def,
+        [&a](const app::Overlay::SnipOutcome& o) { OnSnipDone(a, o); },
+        &a.snipFull, inRec);
+    Log("overlay.BeginSnip -> %d ocrReady=%d def=%d rec=%d frozen=%d", ok ? 1 : 0,
+        a.ocrAvailable ? 1 : 0, (int)def, inRec ? 1 : 0, a.snipFull.valid() ? 1 : 0);
     if (!ok) {
-        a.mode = Mode::Idle;
+        if (!inRec) a.mode = Mode::Idle;
         a.snipFull.Free();
         return;
     }
     // 引擎還沒好就把 OCR 畫成灰的（而不是讓它點下去才失敗）。
     a.overlay.SetOcrAvailable(a.ocrAvailable);
+
+    // 錄影中：把漂浮控件抬回最上層。定格底圖與遮罩都是 topmost 而且比它晚
+    // 建立，不抬一次就會被壓在底下 —— 錄影中唯一還看得見的「還在錄」指示
+    // 消失，使用者會以為按 PrtScn 把錄影停掉了。停止鈕也順便還點得到。
+    if (inRec) a.bar.Raise();
 }
 
 // 把文字放進剪貼簿。成功回 true。
@@ -1072,6 +1094,11 @@ void OnControlBar(App& a, app::ControlBar::Button b) {
 
 void StopRecording(App& a) {
     if (a.mode != Mode::Recording) return;
+    // 錄影中開著的截圖遮罩要一併收掉：它蓋住整個螢幕（底下是定格畫面），
+    // 留著的話「已儲存」那則提示會被擋在後面，使用者也不知道現在到底還在
+    // 錄、還是已經停了。Cancel 是非同步的，所以下面照樣可以立刻開始收尾 ——
+    // 那時 mode 已經是 Stopping，OnSnipDone 不會再把狀態改回去。
+    if (a.overlay.active()) a.overlay.Cancel();
     a.mode = Mode::Stopping;
     // 立刻收掉控件：使用者按下停止卻還看到那顆膠囊，會以為沒收到點擊。
     a.bar.Hide();
@@ -1097,6 +1124,9 @@ void FinishRecording(App& a) {
         (unsigned long long)st.bytes, (unsigned long long)st.audioAU, st.error.c_str());
     a.bar.Hide();
     a.toast.SetBottomInset(0);
+    // 錄影結束了，「已儲存」那則要回到可以截到的狀態（使用者常常就是要
+    // 截那一則去貼給別人看）。
+    a.toast.SetCaptureExcluded(false);
     a.mode = Mode::Idle;
     a.traySec = -1;
     TrayUpdate(a, false);
@@ -1206,7 +1236,10 @@ void ShowTrayMenu(App& a) {
     // 「截圖 / OCR」在選擇器開著的時候**不變灰**：那正是需求裡「選視窗時不要
     // 禁止截圖 / OCR」的托盤那一半。實際執行會排到選擇器關掉之後（見
     // WM_APP_SNIP 的處理），所以不會出現「兩個 modal 疊在一起」。
-    const bool snipBusy = (a.mode != Mode::Idle && a.mode != Mode::Picking);
+    // 錄影中也不變灰：錄到一半抓一張圖是常態，而且那條路已經處理好了
+    // （遮罩定格、自己不入鏡、錄影不暫停）。
+    const bool snipBusy =
+        (a.mode != Mode::Idle && a.mode != Mode::Picking && a.mode != Mode::Recording);
     AppendMenuW(m, MF_STRING | (snipBusy ? MF_GRAYED : 0), IDM_SNIP, mSnip.c_str());
     AppendMenuW(m, MF_STRING | (snipBusy ? MF_GRAYED : 0), IDM_SNIP_OCR,
                 app::i18n::T(L"截圖後直接 OCR"));
@@ -1242,13 +1275,13 @@ void ShowTrayMenu(App& a) {
     case IDM_SNIP:
         // 一律走訊息而不是直接呼叫：選擇器開著時，這則訊息會被它的訊息迴圈
         // 攔下來，等選擇器關掉之後才真正執行（見 BeginWindowPicker）。
-        if (a.mode == Mode::Idle || a.mode == Mode::Picking) {
+        if (a.mode == Mode::Idle || a.mode == Mode::Picking || a.mode == Mode::Recording) {
             PostMessageW(a.msgwnd, WM_APP_SNIP, 0, 0);
         }
         break;
     case IDM_SNIP_OCR:
         // 托盤的「截圖並取字」：這次進來就選在 OCR，但**不**寫回設定。
-        if (a.mode == Mode::Idle || a.mode == Mode::Picking) {
+        if (a.mode == Mode::Idle || a.mode == Mode::Picking || a.mode == Mode::Recording) {
             PostMessageW(a.msgwnd, WM_APP_SNIP, 1, 0);
         }
         break;
@@ -1352,7 +1385,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             BeginWindowPicker(*a);
         } else if (a->mode == Mode::Idle && w == HOTKEY_SCREEN) {
             StartScreenRecording(*a);
-        } else if (a->mode == Mode::Idle && w == HOTKEY_SNIP) {
+        } else if ((a->mode == Mode::Idle || a->mode == Mode::Recording) &&
+                   w == HOTKEY_SNIP) {
+            // 錄影中也要能截圖：這是最常用的一種用法（錄到一半想抓一張
+            // 說明用的圖）。錄影不暫停，遮罩底下定住在按鍵那一刻的畫面。
             BeginSnip(*a, false);
         } else if (w == HOTKEY_STOP) {
             StopRecording(*a);
@@ -1370,7 +1406,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // 走訊息而不是直接呼叫 BeginSnip，是為了讓**選擇器開著時**也能用：
         // picker 有自己的 modal 訊息迴圈，它會攔下這則訊息、關掉自己，再把
         // 訊息放回來 —— 那時才是真正可以截圖的時機（見 BeginWindowPicker）。
-        if (a->mode == Mode::Idle) BeginSnip(*a, w != 0);
+        if (a->mode == Mode::Idle || a->mode == Mode::Recording) BeginSnip(*a, w != 0);
         else Log("snip ignored (mode=%d)", (int)a->mode);
         return 0;
 

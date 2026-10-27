@@ -88,6 +88,39 @@ private:
     bool visible_ = false;
 };
 
+// ---- 定格底圖（截圖遮罩底下那張）----
+//
+// 截圖要的是「按下熱鍵那一刻」的畫面，不是活的桌面：選取期間影片還在播、
+// 通知還在跳、視窗還在捲 —— 使用者框到的東西跟他最後拿到的那張圖會不一樣，
+// 而拿到的那張圖**一定**是按鍵當下截的（見 main.cpp 的 BeginSnip）。
+// 也就是說，不鋪這張底圖的話，「看到的」和「截到的」是兩個不同的東西。
+//
+// 所以遮罩底下直接貼一張定格的點陣圖：使用者看到的畫面在熱鍵按下的那一刻
+// 就停住了，框哪裡、拿到哪裡，兩者一致。
+//
+// 這裡只做一件事：把一張 32bpp DIB 用 BitBlt 貼滿整個虛擬桌面。沒有縮放
+// （那張圖本來就是同尺寸的截圖）、沒有 alpha（不需要，遮罩是另外四塊）。
+class FrozenFrame {
+public:
+    // src：來源 DIB 的 DC，**生命週期由呼叫端負責** —— 這個視窗只借用，
+    //      不解所、不釋放。呼叫端必須保證它活得比 Destroy() 久。
+    // screenRect：那張圖覆蓋的虛擬桌面矩形（多螢幕時 left/top 可能是負的）。
+    // below：顯示時要插在「哪個視窗的正下方」。傳 Overlay 的 owner —— 那張圖
+    //        蓋住整個螢幕而且不吃滑鼠（沒有 WS_EX_TRANSPARENT，也不該有），
+    //        排到 owner 上面就會把拖曳事件全部吃掉。
+    bool Create(HDC src, const RECT& screenRect, HWND below);
+    void Destroy();
+    HWND hwnd() const { return hwnd_; }
+
+private:
+    static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+    void Paint(HWND h);
+
+    HWND hwnd_ = nullptr;
+    HDC src_ = nullptr;
+    int w_ = 0, h_ = 0;
+};
+
 // ---- 中空外框 ----
 // SetOuterRect 給的是「外緣」。框會往內長 thickness 像素，所以傳入
 // expand(擷取區域, thickness) 就得到「完全落在擷取範圍之外」的框 ——
@@ -253,6 +286,12 @@ public:
               int afterMs = 2600, Action onClick = {});
     // 錄影中畫面右下角有漂浮控件時，把提示往上讓開（DIP）。
     void SetBottomInset(int dip);
+    // 錄影期間把提示排除在螢幕擷取之外。
+    //
+    // 提示預設是**可以**被截到的（它本身就是內容，QA 腳本也靠它判斷有沒有
+    // 提示），但錄影時它會直接燒進成品：錄到一半按 PrtScn 的那則「已截圖」
+    // 就變成影片右下角一塊蓋了兩秒多的東西。所以只有錄影期間才排掉。
+    void SetCaptureExcluded(bool on);
     void Hide();
     void Destroy();
 
