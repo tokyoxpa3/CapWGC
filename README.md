@@ -7,7 +7,7 @@ Media Foundation and a hand-written MP4 muxer. No FFmpeg, no installer, no runti
 
 ![Picking a capture source](screenshots/picker.png)
 
-> **Status:** 0.4.0 — recording, audio, GUI, screenshot, OCR, start-at-sign-in and
+> **Status:** 0.4.1 — recording, audio, GUI, screenshot, OCR, start-at-sign-in and
 > 17 interface languages all work end to end. The GUI is intentionally minimal:
 > tray + hotkeys + region picker. No timeline, no editor.
 
@@ -167,9 +167,18 @@ build\build.bat probe      :: encoder probe + mp4 checker
 `build.bat` locates the MSVC toolset itself, and falls back to setting `INCLUDE`/`LIB` by hand
 when `vcvars64.bat` cannot run. Output goes to `out\`.
 
-The icons are the project's only resources (`build\app.rc` → `build\app.ico` + `build\app_rec.ico`),
-so the GUI target also runs `rc.exe` from the same SDK. `tools\make_icon.py` draws them rather than
-cropping `icon.jpg`: that picture is a 490px banner with a film strip, an aperture, a play arrow, the
+`build\app.rc` carries four resources and the GUI target runs `rc.exe` from the same SDK to build
+them: the two icons (`app.ico` + `app_rec.ico`), a `VERSIONINFO` block, and `app.manifest` as
+`RT_MANIFEST`. The last two are not decoration. An unsigned exe with no version block and no
+manifest is the shape a static-analysis model scores as "unknown" — the build that first went up on
+VirusTotal got flagged 1/68 by one ML engine for exactly that reason, and the fix is to say what the
+file is rather than to hide what it does. `app.manifest` declares `asInvoker` and the Windows 10/11
+`supportedOS` GUID; it deliberately does **not** declare `dpiAware` (main.cpp sets
+PerMonitorV2 itself, one source of truth) and does **not** pull in common controls v6 (that would
+change how every control looks).
+
+`tools\make_icon.py` draws the icons rather than cropping `icon.jpg`: that picture is a 490px
+banner with a film strip, an aperture, a play arrow, the
 letters "QA" and a wordmark all in one square, and shrunk to 16px every one of those becomes grey
 mush. The drawn mark is a dark tile with an aperture ring, corner brackets at 48px and up, and a
 plain bigger ring below that. `app_rec.ico` replaces the ring with a red disc and a white stop square
@@ -183,7 +192,7 @@ lines and are driven by the Python scripts used during development (not part of 
 ### Package
 
 ```bat
-build\package.bat 0.4.0    :: dist\CapWGC-0.4.0.zip
+build\package.bat 0.4.1    :: dist\CapWGC-0.4.1.zip
 ```
 
 The zip is the whole product: `CapWGC.exe`, `onnxruntime.dll`, `models\`, `locale\`.
@@ -248,5 +257,5 @@ CapWGC 是一個 Windows 錄屏與截圖工具：WGC 抓畫面、Media Foundatio
 介面長相：上方 [Screenshots](#screenshots) 那四張就是實際畫面（選擇來源、設定、
 截圖工具列、錄影浮動列），不是合成圖。
 
-建置：`build\build.bat`，產物在 `out\`；打包：`build\package.bat 0.4.0`。
+建置：`build\build.bat`，產物在 `out\`；打包：`build\package.bat 0.4.1`。
 介面文字在 `locale\<語言>.json`，key 就是程式裡的繁體中文原文，查不到就顯示原文。

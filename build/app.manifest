@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  app.manifest - application manifest, embedded as RT_MANIFEST by app.rc
+
+  Two things only, both deliberate:
+
+  trustInfo/asInvoker
+      The app never needs elevation: start-at-sign-in writes HKCU, capture is
+      user-level, the tray and hotkeys are per-session. Saying so explicitly
+      means an installer-less exe does not get the UAC heuristic treatment that
+      an exe *without* any manifest gets.
+
+  compatibility/supportedOS
+      Without this, GetVersionEx lies and reports Windows 8. That is not a
+      problem today (nothing in the code gates on the OS version), but it is a
+      lie that gets believed the moment someone adds such a check.
+
+  What is deliberately NOT here:
+
+  dpiAware
+      main.cpp calls SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2) before
+      any window exists. Declaring it here as well would only move the same
+      decision earlier and make the runtime call a no-op; one source of truth is
+      better than two that can disagree.
+
+  common controls v6
+      The comctl32 dependency would switch every control to the themed
+      implementation. That is a visual and behavioural change to the settings
+      window and the picker, and it is not this file's job to make it.
+
+  activeCodePage
+      Setting UTF-8 as the process ANSI codepage changes what every narrow API
+      does with non-ASCII paths. The app is UNICODE throughout; opting in would
+      be a behaviour change with nothing to gain.
+
+  Keep this file ASCII-only, same reason as app.rc: rc.exe reads it raw.
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+
+  <assemblyIdentity
+      type="win32"
+      name="tokyoxpa3.CapWGC"
+      version="0.4.0.0"
+      processorArchitecture="amd64"/>
+
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 10 and Windows 11 share this GUID. -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+
+</assembly>
