@@ -1307,10 +1307,24 @@ void ShowTrayMenu(App& a) {
 void OpenSettings(App& a) {
     app::Settings next = a.settings;
     bool wantPrtsc = false;
+
+    // 設定視窗開著的時候先把全域熱鍵放掉。
+    //
+    // 不放的話，已經註冊的組合鍵會被系統吃掉、改送 WM_HOTKEY 給 msgwnd：
+    // 使用者點進「截圖 / OCR」欄位按 PrtScn（預設值就是它），結果是直接跳出
+    // 截圖遮罩，欄位收不到 WM_KEYDOWN，看起來就像「這顆鍵抓不到、註冊不了」。
+    // 其他已綁定的組合鍵也一樣（按 Ctrl+Alt+W 會開縮圖牆，不是被錄進欄位）。
+    // 放掉之後按鍵才會真的送到 EDIT 的子類化程序（HotkeyProc）。
+    //
+    // 若 PrtScn 目前是 Windows 剪取工具在管（我們沒接管），放不放都一樣 ——
+    // 那個狀態下按 PrtScn 會開剪取工具，只能靠勾選框設定。
+    UnregisterAll(a.msgwnd);
+
     if (!app::ShowSettingsDialog(a.msgwnd, &next, &wantPrtsc)) {
         // 設定視窗裡換語言是**當場生效**的（重建頁面），按取消就要退回去，
         // 否則會出現「介面變了但 ini 沒變」—— 下次啟動又變回來，很像 bug。
         app::i18n::Load(a.settings.lang.c_str());
+        RegisterAll(a.msgwnd, a.settings.hotkeys);   // 取消：把原本的熱鍵裝回去
         return;
     }
 
